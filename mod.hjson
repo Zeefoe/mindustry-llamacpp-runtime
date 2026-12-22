@@ -11,7 +11,7 @@ author: "Zeefoe"
 main: "llamacpp.LlamaRuntimeMod"
 
 #the mod description as seen in the mod dialog
-description: "Dependency mod providing in-process llama.cpp inference (chat, streaming, embeddings) for other Java mods. Requires Java 25 on desktop."
+description: "Sloppy slopped dependency mod providing in-process llama.cpp inference (chat, streaming, embeddings) for other Java mods. Requires Java 25 on desktop."
 
 #the mod version
 version: 1.0.0
@@ -21,3 +21,5 @@ minGameVersion: 160.3
 
 #this is a java mod
 java: true
+
+hidden: true
