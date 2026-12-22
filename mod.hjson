@@ -1,17 +1,17 @@
 #the mod name as displayed in-game
-displayName: "Java Mod Template"
+displayName: "Llama.cpp Runtime"
 
 #the internal name of your mod
-name: "example-java-mod"
+name: "mindustry-llamacpp-runtime"
 
 #your name
-author: "You"
+author: "Zeefoe"
 
 #the fully qualified main class of the mod
-main: "example.ExampleJavaMod"
+main: "llamacpp.LlamaRuntimeMod"
 
 #the mod description as seen in the mod dialog
-description: "A Mindustry Java mod template."
+description: "Dependency mod providing in-process llama.cpp inference (chat, streaming, embeddings) for other Java mods. Requires Java 25 on desktop."
 
 #the mod version
 version: 1.0.0

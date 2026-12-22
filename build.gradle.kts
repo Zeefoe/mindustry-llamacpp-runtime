@@ -12,8 +12,6 @@ sourceSets.main{
 // - be: depend on the very latest commit of mindustry
 // - v<number>: depend on a specific version
 val mindustryVersion = "v160"
-val isWindows = System.getProperty("os.name").lowercase().contains("windows")
-val sdkRoot: String? = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
 val projectName = project.name
 
 repositories{
@@ -47,20 +45,33 @@ repositories{
 }
 
 java{
+    // Compile with JDK 25 (required to resolve java.lang.foreign APIs), but emit Java 17
+    // bytecode so the mod's public API classes still load on Java 17 (where the native
+    // engine is disabled with a clear error instead of a class version failure).
+    toolchain{
+        languageVersion = JavaLanguageVersion.of(25)
+    }
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
 }
 
 dependencies{
     compileOnly(if(mindustryVersion == "be") "Anuken:MindustryBuilds:latest" else "Anuken:Mindustry:$mindustryVersion")
+
+    // llamaj.cpp 2.13.1 Java FFM bindings (linux x86_64 + macOS aarch64 generated
+    // bindings, no native libraries). Bundled into the mod jar; only loaded on Java 25+.
+    implementation(files("libs/llamaj.cpp-2.13.1-bindings.jar"))
 }
 
 tasks.jar{
-    archiveFileName.set("${projectName}Desktop.jar")
+    archiveFileName.set("${projectName}.jar")
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 
     from(configurations.runtimeClasspath.map{ files ->
         files.map{ if(it.isDirectory) it else zipTree(it) }
-    })
+    }){
+        exclude("META-INF/MANIFEST.MF", "META-INF/maven/**", "module-info.class")
+    }
 
     from(projectDir){
         include("mod.hjson")
@@ -69,62 +80,5 @@ tasks.jar{
 
     from("assets/"){
         include("**")
-    }
-}
-
-val jarAndroid = tasks.register("jarAndroid"){
-    dependsOn(tasks.jar)
-
-    doLast{
-        val sdk = sdkRoot?.let{ File(it) }
-        if(sdk == null || !sdk.exists()){
-            throw GradleException("No valid Android SDK found. Ensure that ANDROID_HOME is set to your Android SDK directory.")
-        }
-
-        val platformRoot = File(sdk, "platforms").listFiles()
-            ?.sortedDescending()
-            ?.firstOrNull{ File(it, "android.jar").exists() }
-            ?: throw GradleException("No android.jar found. Ensure that you have an Android platform installed.")
-
-        //collect dependencies needed for desugaring
-        val classpath = (configurations.compileClasspath.get().files +
-                configurations.runtimeClasspath.get().files +
-                File(platformRoot, "android.jar"))
-
-        val d8 = if(isWindows) "d8.bat" else "d8"
-
-        val command = buildList{
-            add(d8)
-            classpath.forEach{ addAll(listOf("--classpath", it.path)) }
-            addAll(listOf("--min-api", "21"))
-            addAll(listOf("--output", "${projectName}Android.jar"))
-            add("${projectName}Desktop.jar")
-        }
-
-        //dex and desugar files - this requires d8 in your PATH
-        val exitCode = ProcessBuilder(command)
-            .directory(layout.buildDirectory.dir("libs").get().asFile)
-            .inheritIO()
-            .start()
-            .waitFor()
-
-        if(exitCode != 0) throw GradleException("d8 failed with exit code $exitCode")
-    }
-}
-
-tasks.register<Jar>("deploy"){
-    dependsOn(jarAndroid, tasks.jar)
-    archiveFileName.set("$projectName.jar")
-
-    val libs = layout.buildDirectory.dir("libs")
-    from(provider{
-        listOf(
-            zipTree(libs.get().file("${projectName}Desktop.jar")),
-            zipTree(libs.get().file("${projectName}Android.jar"))
-        )
-    })
-
-    doLast{
-        libs.get().file("${projectName}Android.jar").asFile.delete()
     }
 }

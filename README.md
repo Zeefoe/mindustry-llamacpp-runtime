@@ -1,51 +1,181 @@
-# Mindustry Java Mod Template
-A Java Mindustry mod template that works on Android and PC. The Kotlin version of this mod can be seen [here](https://github.com/Anuken/MindustryKotlinModTemplate).
+# Mindustry Llama.cpp Runtime
 
-## Registering the mod with Mindustry Mod Browser
+A desktop-only Mindustry **sloppy slopped** dependency mod that integrates
+[`gravitee-io/llamaj.cpp`](https://github.com/gravitee-io/llamaj.cpp) (Java FFM bindings for
+[`llama.cpp`](https://github.com/ggml-org/llama.cpp)) into the game.
 
-The list of mods displayed in the Mod Browser is [created automatically](https://github.com/Anuken/MindustryMods). For your mod to be included, the following criteria need to be met:
+Other Java mods depend on this mod to run in-process chat completions, streaming generation and
+embeddings with local GGUF models. It also adds a small **Settings → Llama.cpp** configuration
+page for the default model, native library directory and context/offload defaults.
 
-- Must have a valid `mod.json` / `mod.hjson` file in the root or `assets/` directory.
-- Must have the `mindustry-mod` topic. Do **NOT** use the `mindustry-mod-v7` or `mindustry-mod-v8` topics, they are ignored!
-- Must have a `minGameVersion` >= `136` in `mod.json`.
-- Must have a release published, containing the compiled mod as an asset. This template ensures this asset is created automatically when a release is published, just creating and publishing a release is enough.
+## Requirements
 
-### Opting Out
+- **Java 25 or newer** on desktop. `llamaj.cpp` uses the finalized Foreign Function & Memory API
+  (`java.lang.foreign`) and requires Java 25. The mod's public API classes are compiled to Java 17
+  bytecode so the mod still loads on Java 17 (where the runtime reports `Unavailable` and fails
+  cleanly instead of throwing `UnsupportedClassVersionError`).
+- Launch Mindustry with native access enabled to avoid restricted-method warnings:
+  ```
+  java --enable-native-access=ALL-UNNAMED -jar Mindustry.jar
+  ```
+- Desktop Linux x86_64 or macOS aarch64. Android is not supported.
+- A user-provided llama.cpp native library directory (the native libraries are **not** bundled).
+- A user-provided GGUF model file compatible with llama.cpp (an instruction/chat model for chat,
+  an embedding model for embeddings).
 
-If you would like to remove your mod from the public browser, add `hideBrowser: true` to your `mod.json` / `mod.hjson`.
+## Native libraries
 
-## Building for Desktop Testing
+Place the llama.cpp shared libraries in one of these locations (checked in this order):
 
-1. Install JDK **17**.
-2. Run `gradlew jar` [1].
-3. Your mod jar will be in the `build/libs` directory. **Only use this version for testing on desktop. It will not work with Android.**
-To build an Android-compatible version, you need the Android SDK. You can either let Github Actions handle this, or set it up yourself. See steps below.
+1. **Settings → Llama.cpp → Native library directory** (or `nativeLibPath` in `config.json`)
+2. The `LLAMA_CPP_LIB_PATH` environment variable
+3. `~/.llama.cpp`
 
-## Building through Github Actions
+On Linux this should include the soname-versioned libraries such as `libllama.so.N`,
+`libggml*.so.N` and `libmtmd.so.N` (for example a llama.cpp `build/bin` directory). Backend
+plugins (`libggml-cpu*.so`, `libggml-hip.so`, etc.) are loaded by
+`ggml_backend_load_all_from_path`. For ROCm/CUDA/Vulkan builds, point the native library directory
+at that build's `bin` directory and make sure the GPU runtime libraries are discoverable by the
+dynamic linker (for example via the build's `RUNPATH` or `LD_LIBRARY_PATH`).
 
-This repository is set up with Github Actions CI to automatically build the mod for you every commit. This requires a Github repository, for obvious reasons.
-To get a jar file that works for every platform, do the following:
-1. Make a Github repository with your mod name, and upload the contents of this repo to it. Perform any modifications necessary, then commit and push. 
-2. Check the "Actions" tab on your repository page. Select the most recent commit in the list. If it completed successfully, there should be a download link under the "Artifacts" section. 
-3. Click the download link (should be the name of your repo). Import the jar contained within in Mindustry. This version should work both on Android and Desktop.
+On macOS the directory should contain the llama.cpp `.dylib` files.
 
-## Building Locally
+### ROCm/HIP note
 
-Building locally takes more time to set up, but shouldn't be a problem if you've done Android development before.
-1. Download the Android SDK, unzip it and set the `ANDROID_HOME` environment variable to its location.
-2. Make sure you have API level 30 installed, as well as any recent version of build tools (e.g. 30.0.1)
-3. Add a build-tools folder to your PATH. For example, if you have `30.0.1` installed, that would be `$ANDROID_HOME/build-tools/30.0.1`.
-4. Run `gradlew deploy`. If you did everything correctlly, this will create a jar file in the `build/libs` directory that can be run on both Android and desktop. 
+A HIP build only contains kernels for the `AMDGPU_TARGETS` it was compiled for. If the GPU
+architecture reported by `rocminfo` does not match the build, generation aborts with
+`ROCm error: device kernel image is invalid` (for example a `gfx1030` build on an RX 6700 XT,
+which reports `gfx1031`). Either rebuild llama.cpp for the GPU's architecture or export a matching
+`HSA_OVERRIDE_GFX_VERSION` (for example `10.3.0` for `gfx1030`) in the environment that launches
+Mindustry. Environment variables set only in an interactive shell (such as `~/.zshrc`) may not be
+inherited when the game is launched from a desktop launcher such as Lutris; set it in the launcher's
+script or game environment instead.
 
-## Adding Dependencies
+## Model setup
 
-Please note that all dependencies on Mindustry, Arc or its submodules **must be declared as compileOnly in Gradle**. Never use `implementation` for core Mindustry or Arc dependencies. 
+Open Mindustry's **Settings → Llama.cpp** category and set:
 
-- `implementation` **places the entire dependency in the jar**, which is, in most mod dependencies, very undesirable. You do not want the entirety of the Mindustry API included with your mod.
-- `compileOnly` means that the dependency is only around at compile time, and not included in the jar.
+- **Default GGUF model path** — absolute path to a `.gguf` file. When set, the mod tries to load it
+  under the id `default` asynchronously at startup. You can also call `loadModel` from another mod.
+- **Native library directory** — see above.
+- **Context size**, **Batch size**, **GPU offload layers**, **CPU threads** — defaults applied to
+  models loaded afterwards. `0` GPU layers means CPU only; `0` threads means choose automatically.
 
-Only use `implementation` if you want to package another Java library *with your mod*, and that library is not present in Mindustry already.
+The settings are persisted in the mod's config folder (`mods/mindustry-llamacpp-runtime/config.json`
+under the Mindustry data directory). The page also has buttons to load the default model,
+unload all models, reload the native runtime after changing paths, and reset defaults, plus a live
+runtime status readout and a **Test chat prompt** box that streams a short reply from the loaded
+`default` model with token/speed statistics.
 
---- 
+## Building
 
-*[1]* *On Linux/Mac it's `./gradlew`, but if you're using Linux I assume you know how to run executables properly anyway.* 
+Building requires JDK 25 (the Gradle build uses a Java 25 toolchain and targets Java 17 bytecode):
+
+```sh
+./gradlew jar
+```
+
+The mod jar is written to `build/libs/mindustry-llamacpp-runtime.jar`.
+
+The `libs/llamaj.cpp-2.13.1-bindings.jar` compile/runtime dependency contains the llamaj.cpp
+2.13.1 Java classes plus the generated FFM bindings for Linux x86_64 and macOS aarch64. It contains
+no native libraries. To support another platform or a newer llamaj.cpp version, build llamaj.cpp
+with the matching Maven profile (`mvn -DskipTests -P<profile> package`) and replace that jar; the
+mod jar task repackages it into the final mod jar.
+
+GitHub Actions builds the desktop jar with JDK 25 on pushes, pull requests and releases.
+
+## Using this mod as a dependency
+
+Compile your mod against
+`build/libs/mindustry-llamacpp-runtime.jar` (for example `compileOnly(files("..."))`), add this
+dependency to your `mod.hjson`:
+
+```hjson
+dependencies: ["mindustry-llamacpp-runtime"]
+```
+
+Then access the shared service from your mod's `init()` or later:
+
+```java
+import llamacpp.api.*;
+import java.util.List;
+
+public class MyMod extends Mod {
+    @Override
+    public void init() {
+        LlamaService llm = Llamacpp.service();
+
+        llm.loadModel(
+                "default",
+                "/home/user/models/my-model.gguf",
+                ModelOptions.defaults().contextSize(4096).gpuLayers(0)
+        ).thenCompose(info ->
+                llm.chat(
+                        "default",
+                        List.of(
+                                ChatMessage.system("You are a concise game assistant."),
+                                ChatMessage.user("What should I build first?")
+                        ),
+                        GenerationOptions.defaults()
+                                .maxTokens(128)
+                                .temperature(0.7f),
+                        chunk -> {
+                            // Called on the llama.cpp worker thread.
+                            // Use Core.app.post(...) before touching UI/game state.
+                        }
+                )
+        ).whenComplete((result, error) -> Core.app.post(() -> {
+            if (error != null) {
+                Log.err(error);
+            } else {
+                Log.info(result.text());
+            }
+        }));
+    }
+}
+```
+
+### Threading model
+
+All model loading, generation, embeddings and shutdown work runs on one daemon worker thread, so
+calls never block Mindustry's render/game thread and native handles are never used concurrently.
+Operations return `CompletableFuture`s. Streaming callbacks run on the worker thread; do not touch
+UI from them directly. Never call `future.join()`/`future.get()` on the render thread. Requests
+are serialized on the worker thread.
+
+### Public API (`llamacpp.api`)
+
+- `Llamacpp.service()` / `Llamacpp.status()` — access the installed `LlamaService`.
+- `LlamaService`
+  - `status()` — non-blocking `RuntimeStatus` snapshot (Java version, platform, native library and
+    model path checks, loaded models, last error).
+  - `config()` / `updateConfig(LlamaConfig)` — configuration snapshot used for subsequent loads.
+  - `loadModel(id, path)` / `loadModel(id, path, ModelOptions)` — load or replace a model under an
+    arbitrary id.
+  - `loadDefaultModel()` — load the configured default path under id `"default"`.
+  - `unloadModel(id)` / `unloadAllModels()` — free models.
+  - `restart()` — unload models and close/recreate the native engine (use after changing the native
+    library directory).
+  - `chat(modelId, messages, GenerationOptions, onChunk)` — chat completion using the model's
+    built-in chat template when available (falls back to a plain transcript).
+  - `complete(modelId, prompt, GenerationOptions, onChunk)` — raw text completion without a chat
+    template.
+  - `embed(modelId, text)` / `embedAll(modelId, texts)` — raw (unnormalized) float embeddings from
+    an embedding model.
+  - `shutdown()` — free all native resources; called automatically via a JVM shutdown hook.
+- `ChatMessage` / `ChatRole` — conversation messages (`system`, `user`, `assistant`).
+- `GenerationOptions` — max tokens, temperature, top-k, top-p, min-p, greedy sampling, seed,
+  penalties, stop strings and chat-template toggle.
+- `GenerationResult` — text, `FinishReason`, prompt/generated token counts and duration
+  (`tokensPerSecond()`).
+- `ModelOptions` — context size, batch sizes, GPU layers, threads, mmap/mlock.
+- `ModelInfo` — model id, path, llama.cpp description, training context size and embedding size.
+- `RuntimeStatus` — `READY` / `WARN` / `UNAVAILABLE` diagnostics.
+- `LlamaConfig` — the persisted path/context/offload settings.
+- `LlamaException` — unchecked runtime error (also the cause of failed futures).
+
+## Third-party components
+
+- `llamaj.cpp` 2.13.1 — Apache License 2.0 (bindings compiled into the mod jar).
+- `llama.cpp` — MIT License (native libraries are provided separately by the user).
